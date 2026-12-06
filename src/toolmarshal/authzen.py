@@ -3,7 +3,7 @@
 import argparse
 import json
 import os
-import re
+import string
 import sys
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,7 +16,18 @@ from toolmarshal.proxy import OPA_ENV, Decide
 EVALUATION_PATH = "/access/v1/evaluation"
 DISCOVERY_PATH = "/.well-known/authzen-configuration"
 MAX_BODY = 64 * 1024
-_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
+# Rebuilt from these constants so no caller text reaches a header (CodeQL response splitting).
+_ID_CHARS = {c: c for c in string.ascii_letters + string.digits + "._-"}
+MAX_REQUEST_ID = 128
+
+
+def _request_id(raw: str) -> str:
+    """Return ``raw`` rebuilt from safe characters, or a fresh UUID when it is empty or unsafe."""
+    if 0 < len(raw) <= MAX_REQUEST_ID and all(c in _ID_CHARS for c in raw):
+        return "".join(_ID_CHARS[c] for c in raw)
+    return str(uuid.uuid4())
+
+
 DEFAULT_PORT = 8282  # 8181 is OPA's own default
 
 
@@ -60,10 +71,7 @@ def make_handler(decide: Decide, public_url: str) -> type[BaseHTTPRequestHandler
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             # Echo the caller's id so one call can be traced across both sides.
-            rid = self.headers.get("X-Request-ID") or ""
-            self.send_header(
-                "X-Request-ID", rid if _REQUEST_ID.fullmatch(rid) else str(uuid.uuid4())
-            )
+            self.send_header("X-Request-ID", _request_id(self.headers.get("X-Request-ID") or ""))
             self.end_headers()
             self.wfile.write(data)
 
