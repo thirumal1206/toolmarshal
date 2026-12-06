@@ -10,6 +10,7 @@ dependencies = []
 [project.scripts]
 toolmarshal = "toolmarshal.proxy:main"
 toolmarshal-http = "toolmarshal.http_proxy:main"
+toolmarshal-authzen = "toolmarshal.authzen:main"
 
 [build-system]
 requires = ["hatchling"]

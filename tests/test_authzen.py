@@ -1,0 +1,168 @@
+import json
+import socket
+import threading
+from collections.abc import Iterator
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from toolmarshal.authzen import (
+    DEFAULT_PORT,
+    DISCOVERY_PATH,
+    EVALUATION_PATH,
+    main,
+    make_handler,
+    parse,
+)
+from toolmarshal.decision import Decision, Request
+
+GOOD = {
+    "subject": {"type": "agent", "id": "support-bot"},
+    "resource": {"type": "tool", "id": "refund"},
+    "action": {"name": "refund"},
+    "context": {"arguments": {"amount": 5}},
+}
+seen: list[Request] = []
+
+
+def _decide(request: Request) -> Decision:
+    seen.append(request)
+    return Decision(allow=request.tool == "refund", reason="because")
+
+
+@pytest.fixture
+def port() -> Iterator[int]:
+    seen.clear()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(_decide, "http://pdp.test/"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_port
+    server.shutdown()
+    server.server_close()
+
+
+def _call(
+    port: int,
+    method: str,
+    path: str,
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, object], str | None]:
+    conn = HTTPConnection("127.0.0.1", port)
+    conn.request(method, path, body, headers or {})
+    resp = conn.getresponse()
+    data = json.loads(resp.read())
+    conn.close()
+    return resp.status, data, resp.getheader("X-Request-ID")
+
+
+def test_allow_maps_fields_and_echoes_request_id(port: int) -> None:
+    status, body, rid = _call(
+        port, "POST", EVALUATION_PATH, json.dumps(GOOD).encode(), {"X-Request-ID": "abc"}
+    )
+    assert (status, body, rid) == (200, {"decision": True}, "abc")
+    assert seen == [Request("refund", {"amount": 5}, agent="support-bot")]
+
+
+def test_deny_body_is_generic_and_request_id_generated(port: int) -> None:
+    doc = {**GOOD, "action": {"name": "delete_all"}}
+    status, body, rid = _call(port, "POST", EVALUATION_PATH, json.dumps(doc).encode())
+    assert (status, body) == (200, {"decision": False})
+    assert rid
+
+
+def test_arguments_default_to_empty(port: int) -> None:
+    doc = {k: v for k, v in GOOD.items() if k != "context"}
+    _call(port, "POST", EVALUATION_PATH, json.dumps(doc).encode())
+    assert seen[0].arguments == {}
+
+
+def test_discovery_document(port: int) -> None:
+    status, body, _ = _call(port, "GET", DISCOVERY_PATH)
+    assert status == 200
+    assert body == {
+        "policy_decision_point": "http://pdp.test",
+        "access_evaluation_endpoint": "http://pdp.test" + EVALUATION_PATH,
+    }
+
+
+def test_unknown_paths_404(port: int) -> None:
+    assert _call(port, "GET", "/nope")[0] == 404
+    assert _call(port, "POST", "/nope", b"{}")[0] == 404
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"not json",
+        b"[]",
+        json.dumps({**GOOD, "subject": {"type": "agent"}}).encode(),
+        json.dumps({**GOOD, "resource": "tool"}).encode(),
+        json.dumps({**GOOD, "resource": {"type": "tool"}}).encode(),
+        json.dumps({**GOOD, "action": {}}).encode(),
+        json.dumps({**GOOD, "context": {"arguments": [1]}}).encode(),
+        json.dumps({**GOOD, "context": "x"}).encode(),
+    ],
+    ids=[
+        "bad-json",
+        "array",
+        "no-subject-id",
+        "resource-not-object",
+        "no-resource-id",
+        "no-action",
+        "args-not-object",
+        "context-not-object",
+    ],
+)
+def test_malformed_requests_are_400_and_never_reach_the_decider(port: int, raw: bytes) -> None:
+    status, body, _ = _call(port, "POST", EVALUATION_PATH, raw)
+    assert (status, body) == (400, {"error": "bad request"})
+    assert not seen
+
+
+def test_oversized_body_is_400(port: int) -> None:
+    assert _call(port, "POST", EVALUATION_PATH, b" " * 70_000)[0] == 400
+    assert not seen
+
+
+def test_parse_returns_none_for_non_dict_subject() -> None:
+    assert parse(json.dumps({**GOOD, "subject": "x"}).encode()) is None
+
+
+def test_main_requires_opa_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TOOLMARSHAL_OPA_URL", raising=False)
+    assert main(["--port", "0"]) == 2
+
+
+def test_main_serves(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TOOLMARSHAL_OPA_URL", "http://127.0.0.1:1/x")
+
+    def stop(self: ThreadingHTTPServer) -> None:
+        raise SystemExit(0)
+
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", stop)
+    with pytest.raises(SystemExit):
+        main(["--port", "0"])
+
+
+@pytest.mark.parametrize("length", ["-1", "abc", "1.5", "+5"])
+def test_bad_content_length_is_400_and_does_not_hang(port: int, length: str) -> None:
+    with socket.create_connection(("127.0.0.1", port), timeout=3) as conn:
+        head = f"POST {EVALUATION_PATH} HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n"
+        conn.sendall(head.encode())
+        assert conn.recv(100).startswith(b"HTTP/1.0 400")
+    assert not seen
+
+
+def test_long_request_id_is_replaced(port: int) -> None:
+    long_id = "a" * 500
+    _, _, rid = _call(
+        port, "POST", EVALUATION_PATH, json.dumps(GOOD).encode(), {"X-Request-ID": long_id}
+    )
+    assert rid is not None
+    assert rid != long_id
+    assert len(rid) == 36
+
+
+def test_default_port_is_not_opas() -> None:
+    assert DEFAULT_PORT != 8181
