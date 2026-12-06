@@ -154,14 +154,20 @@ def test_bad_content_length_is_400_and_does_not_hang(port: int, length: str) -> 
     assert not seen
 
 
-def test_long_request_id_is_replaced(port: int) -> None:
-    long_id = "a" * 500
-    _, _, rid = _call(
-        port, "POST", EVALUATION_PATH, json.dumps(GOOD).encode(), {"X-Request-ID": long_id}
-    )
+@pytest.mark.parametrize("bad_id", ["a" * 500, "has space", "semi;colon", "tab\there", "caf\u00e9"])
+def test_unsafe_request_id_is_replaced(port: int, bad_id: str) -> None:
+    body = json.dumps(GOOD).encode()
+    _, _, rid = _call(port, "POST", EVALUATION_PATH, body, {"X-Request-ID": bad_id})
     assert rid is not None
-    assert rid != long_id
+    assert rid != bad_id
     assert len(rid) == 36
+
+
+def test_safe_request_id_is_echoed(port: int) -> None:
+    body = json.dumps(GOOD).encode()
+    assert (
+        _call(port, "POST", EVALUATION_PATH, body, {"X-Request-ID": "req-1.a_B"})[2] == "req-1.a_B"
+    )
 
 
 def test_default_port_is_not_opas() -> None:

@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +16,7 @@ from toolmarshal.proxy import OPA_ENV, Decide
 EVALUATION_PATH = "/access/v1/evaluation"
 DISCOVERY_PATH = "/.well-known/authzen-configuration"
 MAX_BODY = 64 * 1024
-MAX_REQUEST_ID = 128
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
 DEFAULT_PORT = 8282  # 8181 is OPA's own default
 
 
@@ -61,7 +62,7 @@ def make_handler(decide: Decide, public_url: str) -> type[BaseHTTPRequestHandler
             # Echo the caller's id so one call can be traced across both sides.
             rid = self.headers.get("X-Request-ID") or ""
             self.send_header(
-                "X-Request-ID", rid if 0 < len(rid) <= MAX_REQUEST_ID else str(uuid.uuid4())
+                "X-Request-ID", rid if _REQUEST_ID.fullmatch(rid) else str(uuid.uuid4())
             )
             self.end_headers()
             self.wfile.write(data)
