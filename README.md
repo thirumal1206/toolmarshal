@@ -37,10 +37,10 @@ sequenceDiagram
 ## What works today
 
 - A stdio proxy and an HTTP proxy that sit in front of an MCP server and log every `tools/call`. Other traffic passes through unchanged.
-- A decision function with a static allowlist, and one backed by OPA. The OPA version sends the agent, tool and arguments to an OPA server and denies on any error or odd reply. The first Rego policy is a per agent tool allowlist (see `policy/`).
+- A decision function with a static allowlist, and one backed by OPA. The OPA version sends the agent, tool and arguments to an OPA server and denies on any error or odd reply. The Rego policy is a per agent tool allowlist plus argument rules per tool: numeric limits, path globs and host allowlists (see `policy/`, tested with `opa test policy`).
 - Set `TOOLMARSHAL_OPA_URL` (for example `http://127.0.0.1:8181/v1/data/toolmarshal/allow`) and both proxies ask OPA before forwarding a `tools/call`. A denied call gets a JSON-RPC error and never reaches the server. If OPA is down or the call is malformed, it is denied too. Without the variable the proxies only log. Every call still runs as agent `anonymous` until item 05.
 - `toolmarshal-authzen` serves `POST /access/v1/evaluation` and the discovery document on localhost, and decides through the same OPA call (needs `TOOLMARSHAL_OPA_URL`). The subject id is the agent, the action name is the tool and `context.arguments` holds the arguments. A gateway can call it as its policy decision point.
-- Not built yet: argument rules, agent identity, token exchange, spend budgets, taint tracking, human approval, OpenTelemetry audit and gateway integration.
+- Not built yet: agent identity, token exchange, spend budgets, taint tracking, human approval, OpenTelemetry audit and gateway integration.
 
 ## Status
 

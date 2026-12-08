@@ -8,7 +8,7 @@ Items are built in list order, one per day. Each item ships code with a test and
 - [x] 03 OPA integration, first Rego policy (tool allowlist per agent). Learn: Rego basics
 - [x] 03b Enforce: both proxies call the decision and return a JSON-RPC error on deny. Learn: enforcement point behaviour and failing closed
 - [x] 03c AuthZEN endpoint: `POST /access/v1/evaluation` backed by OPA, with the discovery document, `X-Request-ID` and generic error bodies. Learn: PEP and PDP, the OpenID AuthZEN spec
-- [ ] 04 Argument rules in Rego (amount limits, path globs, domain allowlists). Learn: writing testable policy, `opa test`
+- [x] 04 Argument rules in Rego (amount limits, path globs, domain allowlists). Learn: writing testable policy, `opa test`
 - [ ] 05 Agent identity from JWT claims, on behalf of user. Learn: OAuth 2.1 and how MCP auth works
 - [ ] 06 Token exchange (RFC 8693): swap user token for short lived per tool token. Learn: delegation chains
 - [ ] 08 Taint flag: requests shaped by untrusted content need stricter policy. Learn: lethal trifecta, CaMeL idea

@@ -1,6 +1,11 @@
 {
   "agents": {
-    "support-bot": ["read_file", "search"],
+    "support-bot": ["read_file", "search", "refund", "fetch"],
     "anonymous": []
+  },
+  "constraints": {
+    "refund": {"min": {"amount": 0}, "max": {"amount": 100}},
+    "read_file": {"path_globs": {"path": ["/workspace/**"]}},
+    "fetch": {"domains": {"url": ["example.com"]}}
   }
 }
