@@ -31,6 +31,16 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest
 
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: open-policy-agent/setup-opa@v2.4.0
+        with:
+          version: 1.23.0
+      - run: opa check --strict policy
+      - run: opa test policy
+
   secrets:
     runs-on: ubuntu-latest
     permissions:
