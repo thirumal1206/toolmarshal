@@ -9,9 +9,14 @@ from toolmarshal.decision import Decision, Request
 
 def check_opa(request: Request, url: str, timeout: float = 2.0) -> Decision:
     """Ask OPA at ``url`` (e.g. http://127.0.0.1:8181/v1/data/toolmarshal/allow). Deny on doubt."""
-    payload = {
-        "input": {"agent": request.agent, "tool": request.tool, "arguments": request.arguments}
+    opa_input: dict[str, object] = {
+        "agent": request.agent,
+        "tool": request.tool,
+        "arguments": request.arguments,
     }
+    if request.user is not None:
+        opa_input["user"] = request.user
+    payload = {"input": opa_input}
     http = HttpRequest(  # noqa: S310 - url is operator config, never agent input
         url, json.dumps(payload).encode(), {"Content-Type": "application/json"}, method="POST"
     )

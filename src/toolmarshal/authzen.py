@@ -6,10 +6,12 @@ import os
 import string
 import sys
 import uuid
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from toolmarshal.decision import Request
+from toolmarshal.identity import Authenticate, jwks_authenticator
 from toolmarshal.opa import check_opa
 from toolmarshal.proxy import OPA_ENV, Decide
 
@@ -28,6 +30,9 @@ def _request_id(raw: str) -> str:
     return str(uuid.uuid4())
 
 
+JWKS_ENV = "TOOLMARSHAL_JWT_JWKS_URL"
+ISSUER_ENV = "TOOLMARSHAL_JWT_ISSUER"
+AUDIENCE_ENV = "TOOLMARSHAL_JWT_AUDIENCE"
 DEFAULT_PORT = 8282  # 8181 is OPA's own default
 
 
@@ -60,18 +65,28 @@ def parse(body: bytes) -> Request | None:
     return Request(tool, arguments, agent=str(_text(subject, "id")))
 
 
-def make_handler(decide: Decide, public_url: str) -> type[BaseHTTPRequestHandler]:
-    """Build the handler. Bodies are generic; the reason for a decision goes to stderr only."""
+def make_handler(
+    decide: Decide, public_url: str, authenticate: Authenticate | None = None
+) -> type[BaseHTTPRequestHandler]:
+    """Build the handler. Bodies are generic; the reason for a decision goes to stderr only.
+
+    With ``authenticate`` set, evaluations need a valid Bearer token and the agent and user
+    come from the token, never from the request body.
+    """
     base = public_url.rstrip("/")
 
     class Handler(BaseHTTPRequestHandler):
-        def _send(self, status: int, payload: dict[str, object]) -> None:
+        def _send(
+            self, status: int, payload: dict[str, object], extra: dict[str, str] | None = None
+        ) -> None:
             data = json.dumps(payload).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             # Echo the caller's id so one call can be traced across both sides.
             self.send_header("X-Request-ID", _request_id(self.headers.get("X-Request-ID") or ""))
+            for name, value in (extra or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(data)
 
@@ -91,6 +106,13 @@ def make_handler(decide: Decide, public_url: str) -> type[BaseHTTPRequestHandler
             if self.path != EVALUATION_PATH:
                 self._send(404, {"error": "not found"})
                 return
+            identity = None
+            if authenticate is not None:
+                scheme, _, token = (self.headers.get("Authorization") or "").partition(" ")
+                identity = authenticate(token) if scheme.lower() == "bearer" and token else None
+                if identity is None:
+                    self._send(401, {"error": "unauthorized"}, {"WWW-Authenticate": "Bearer"})
+                    return
             raw_size = self.headers.get("Content-Length") or "0"
             if not raw_size.isascii() or not raw_size.isdigit() or int(raw_size) > MAX_BODY:
                 self._send(400, {"error": "bad request"})
@@ -100,6 +122,8 @@ def make_handler(decide: Decide, public_url: str) -> type[BaseHTTPRequestHandler
             if request is None:
                 self._send(400, {"error": "bad request"})
                 return
+            if identity is not None:
+                request = replace(request, agent=identity.agent, user=identity.user)
             decision = decide(request)
             self.log_message("%s", decision.reason)
             self._send(200, {"decision": decision.allow})
@@ -116,9 +140,14 @@ def main(argv: list[str] | None = None) -> int:
     if not url:
         print(f"{OPA_ENV} is required", file=sys.stderr)
         return 2
+    jwt_env = [os.environ.get(n) for n in (JWKS_ENV, ISSUER_ENV, AUDIENCE_ENV)]
+    if any(jwt_env) and not all(jwt_env):
+        print(f"{JWKS_ENV}, {ISSUER_ENV} and {AUDIENCE_ENV} must be set together", file=sys.stderr)
+        return 2
+    authenticate = jwks_authenticator(*jwt_env) if all(jwt_env) else None  # type: ignore[arg-type]
     server = ThreadingHTTPServer(
         ("127.0.0.1", args.port),
-        make_handler(lambda r: check_opa(r, url), f"http://127.0.0.1:{args.port}"),
+        make_handler(lambda r: check_opa(r, url), f"http://127.0.0.1:{args.port}", authenticate),
     )
     print(f"toolmarshal-authzen listening on 127.0.0.1:{server.server_port}", file=sys.stderr)
     server.serve_forever()
