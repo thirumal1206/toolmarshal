@@ -16,6 +16,7 @@ from toolmarshal.authzen import (
     parse,
 )
 from toolmarshal.decision import Decision, Request
+from toolmarshal.identity import Identity
 
 GOOD = {
     "subject": {"type": "agent", "id": "support-bot"},
@@ -172,3 +173,76 @@ def test_safe_request_id_is_echoed(port: int) -> None:
 
 def test_default_port_is_not_opas() -> None:
     assert DEFAULT_PORT != 8181
+
+
+@pytest.fixture
+def secured_port() -> Iterator[int]:
+    seen.clear()
+
+    def authenticate(token: str) -> Identity | None:
+        return Identity("support-bot", user="alice") if token == "good" else None  # noqa: S105
+
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0), make_handler(_decide, "http://pdp.test", authenticate)
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_port
+    server.shutdown()
+    server.server_close()
+
+
+def test_token_identity_replaces_the_body_subject(secured_port: int) -> None:
+    doc = {**GOOD, "subject": {"type": "agent", "id": "spoofed"}}
+    status, body, _ = _call(
+        secured_port,
+        "POST",
+        EVALUATION_PATH,
+        json.dumps(doc).encode(),
+        {"Authorization": "Bearer good"},
+    )
+    assert (status, body) == (200, {"decision": True})
+    assert seen == [Request("refund", {"amount": 5}, agent="support-bot", user="alice")]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Authorization": "Bearer bad"},
+        {"Authorization": "Basic good"},
+        {"Authorization": "Bearer"},
+    ],
+    ids=["missing", "bad-token", "wrong-scheme", "no-token"],
+)
+def test_missing_or_bad_token_is_401(secured_port: int, headers: dict[str, str]) -> None:
+    status, body, _ = _call(
+        secured_port, "POST", EVALUATION_PATH, json.dumps(GOOD).encode(), headers
+    )
+    assert (status, body) == (401, {"error": "unauthorized"})
+    assert not seen
+
+
+def test_discovery_stays_open_when_secured(secured_port: int) -> None:
+    assert _call(secured_port, "GET", DISCOVERY_PATH)[0] == 200
+
+
+def test_main_rejects_partial_jwt_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TOOLMARSHAL_OPA_URL", "http://127.0.0.1:1/x")
+    monkeypatch.setenv("TOOLMARSHAL_JWT_ISSUER", "https://idp.test")
+    monkeypatch.delenv("TOOLMARSHAL_JWT_JWKS_URL", raising=False)
+    monkeypatch.delenv("TOOLMARSHAL_JWT_AUDIENCE", raising=False)
+    assert main(["--port", "0"]) == 2
+
+
+def test_main_serves_with_jwt_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TOOLMARSHAL_OPA_URL", "http://127.0.0.1:1/x")
+    monkeypatch.setenv("TOOLMARSHAL_JWT_JWKS_URL", "http://127.0.0.1:1/jwks")
+    monkeypatch.setenv("TOOLMARSHAL_JWT_ISSUER", "https://idp.test")
+    monkeypatch.setenv("TOOLMARSHAL_JWT_AUDIENCE", "toolmarshal")
+
+    def stop(self: ThreadingHTTPServer) -> None:
+        raise SystemExit(0)
+
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", stop)
+    with pytest.raises(SystemExit):
+        main(["--port", "0"])

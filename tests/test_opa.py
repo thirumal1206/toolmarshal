@@ -83,3 +83,12 @@ def test_unreachable_opa_fails_closed() -> None:
     decision = check_opa(Request("refund"), f"http://127.0.0.1:{port}/x", timeout=0.5)
     assert not decision.allow
     assert "unavailable" in decision.reason
+
+
+def test_user_is_sent_only_when_set(opa_url: str) -> None:
+    check_opa(Request("refund", agent="bot", user="alice"), opa_url)
+    assert FakeOpa.seen["body"] == {
+        "input": {"agent": "bot", "tool": "refund", "arguments": {}, "user": "alice"}
+    }
+    check_opa(Request("refund", agent="bot"), opa_url)
+    assert FakeOpa.seen["body"] == {"input": {"agent": "bot", "tool": "refund", "arguments": {}}}
