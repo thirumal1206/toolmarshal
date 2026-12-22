@@ -14,7 +14,14 @@ from toolmarshal.exchange import (
     exchange_from_env,
     swap_authorization,
 )
-from toolmarshal.proxy import Decide, decider_from_env, enforce, log_if_tool_call
+from toolmarshal.proxy import (
+    Decide,
+    decider_from_env,
+    enforce,
+    log_if_tool_call,
+    taint_from_env,
+)
+from toolmarshal.taint import Taint
 
 # Hop-by-hop or recomputed by this proxy; everything else, Mcp-Session-Id included, passes.
 _DROP = {"host", "connection", "keep-alive", "transfer-encoding", "content-length"}
@@ -36,11 +43,15 @@ def _tool_name(body: bytes | None) -> str | None:
 
 
 def make_handler(
-    upstream: str, decide: Decide | None = None, exchange: Exchange | None = None
+    upstream: str,
+    decide: Decide | None = None,
+    exchange: Exchange | None = None,
+    taint: Taint | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     """Build a handler for the upstream endpoint.
 
     ``decide`` blocks denied tool calls. ``exchange`` replaces the client's token.
+    ``taint`` is shared by every client of this handler.
     """
     if exchange is not None and decide is None:
         decide = _allow  # still blocks batched and malformed calls, which have no single scope
@@ -57,7 +68,7 @@ def make_handler(
             body = self.rfile.read(size) if size else None
             if body is not None and self.command == "POST":
                 log_if_tool_call(body)
-                if (denied := enforce(body, decide)) is not None:
+                if (denied := enforce(body, decide, taint=taint)) is not None:
                     self.send_response(200 if denied else 202)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(denied)))
@@ -126,10 +137,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         exchange = exchange_from_env()
+        taint = taint_from_env()
     except ValueError as exc:
         parser.error(str(exc))
     # Localhost only: MCP spec warns local servers bound wider are open to DNS rebinding.
-    handler = make_handler(args.upstream, decider_from_env(), exchange)
+    handler = make_handler(args.upstream, decider_from_env(), exchange, taint)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
     print(f"toolmarshal-http listening on 127.0.0.1:{server.server_port}", file=sys.stderr)
     server.serve_forever()

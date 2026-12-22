@@ -51,3 +51,15 @@ test_refund_zero_allowed if toolmarshal.allow with input as bot("refund", {"amou
 test_violation_message_for_negative if "amount below limit 0" in toolmarshal.violations with input as bot("refund", {"amount": -1})
 
 test_percent_encoded_traversal_denied if not toolmarshal.allow with input as bot("read_file", {"path": "/workspace/%2e%2e/etc/passwd"})
+
+tainted(tool, args, flag) := object.union(bot(tool, args), {"tainted": flag})
+
+test_tainted_safe_tool_allowed if toolmarshal.allow with input as tainted("search", {}, true)
+
+test_tainted_sink_denied if not toolmarshal.allow with input as tainted("refund", {"amount": 1}, true)
+
+test_untainted_sink_allowed if toolmarshal.allow with input as tainted("refund", {"amount": 1}, false)
+
+test_odd_taint_value_counts_as_tainted if not toolmarshal.allow with input as tainted("refund", {"amount": 1}, "no")
+
+test_tainted_safe_tool_keeps_its_limits if not toolmarshal.allow with input as tainted("read_file", {"path": "/etc/passwd"}, true)

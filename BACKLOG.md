@@ -11,7 +11,7 @@ Items are built in list order, one per day. Each item ships code with a test and
 - [x] 04 Argument rules in Rego (amount limits, path globs, domain allowlists). Learn: writing testable policy, `opa test`
 - [x] 05 Agent identity from JWT claims, on behalf of user. Learn: OAuth 2.1 and how MCP auth works
 - [x] 06 Token exchange (RFC 8693): swap user token for short lived per tool token. Learn: delegation chains
-- [ ] 08 Taint flag: requests shaped by untrusted content need stricter policy. Learn: lethal trifecta, CaMeL idea
+- [x] 08 Taint flag: requests shaped by untrusted content need stricter policy. Learn: lethal trifecta, CaMeL idea
 - [ ] 10 OTel GenAI spans and audit log. Learn: OTel GenAI semantic conventions
 - [ ] 12 Gateway demo: agentgateway as the enforcement point calling the AuthZEN endpoint, plus `tools/list` filtering. Learn: external authorisation in a real gateway (AuthZEN and ext_authz)
 - [ ] 13 Helm chart, kind demo, policy library for OWASP agentic risks. Learn: shipping a policy pack
