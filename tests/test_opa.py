@@ -92,3 +92,10 @@ def test_user_is_sent_only_when_set(opa_url: str) -> None:
     }
     check_opa(Request("refund", agent="bot"), opa_url)
     assert FakeOpa.seen["body"] == {"input": {"agent": "bot", "tool": "refund", "arguments": {}}}
+
+
+def test_tainted_is_sent_only_when_set(opa_url: str) -> None:
+    check_opa(Request("refund", tainted=True), opa_url)
+    assert FakeOpa.seen["body"] == {
+        "input": {"agent": "anonymous", "tool": "refund", "arguments": {}, "tainted": True}
+    }

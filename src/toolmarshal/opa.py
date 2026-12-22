@@ -16,6 +16,8 @@ def check_opa(request: Request, url: str, timeout: float = 2.0) -> Decision:
     }
     if request.user is not None:
         opa_input["user"] = request.user
+    if request.tainted:
+        opa_input["tainted"] = True
     payload = {"input": opa_input}
     http = HttpRequest(  # noqa: S310 - url is operator config, never agent input
         url, json.dumps(payload).encode(), {"Content-Type": "application/json"}, method="POST"

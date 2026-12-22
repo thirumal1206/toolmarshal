@@ -13,6 +13,7 @@ class Request:
     arguments: dict[str, Any] = field(default_factory=dict)
     agent: str = "anonymous"
     user: str | None = None
+    tainted: bool = False
 
 
 @dataclass(frozen=True)

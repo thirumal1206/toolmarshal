@@ -10,9 +10,11 @@ from typing import Any, Protocol, TextIO
 
 from toolmarshal.decision import Decision, Request
 from toolmarshal.opa import check_opa
+from toolmarshal.taint import Taint
 
 Decide = Callable[[Request], Decision]
 OPA_ENV = "TOOLMARSHAL_OPA_URL"
+TRUSTED_ENV = "TOOLMARSHAL_TRUSTED_TOOLS"
 DENIED = -32001
 
 
@@ -20,6 +22,17 @@ def decider_from_env() -> Decide | None:
     """Return an OPA-backed decider when ``TOOLMARSHAL_OPA_URL`` is set, else None (log only)."""
     url = os.environ.get(OPA_ENV)
     return (lambda request: check_opa(request, url)) if url else None
+
+
+def taint_from_env() -> Taint | None:
+    """Track taint when ``TOOLMARSHAL_TRUSTED_TOOLS`` is set (empty: trust no tool)."""
+    trusted = os.environ.get(TRUSTED_ENV)
+    if trusted is None:
+        return None
+    if not os.environ.get(OPA_ENV):
+        msg = f"{TRUSTED_ENV} needs {OPA_ENV}: without a policy the flag does nothing"
+        raise ValueError(msg)
+    return Taint([name.strip() for name in trusted.split(",") if name.strip()])
 
 
 def _error(msg_id: object, message: str) -> bytes:
@@ -34,13 +47,26 @@ def _error_batch() -> bytes:
     return (json.dumps(body) + "\n").encode()
 
 
-def enforce(raw: bytes, decide: Decide | None, log: TextIO | None = None) -> bytes | None:
+def enforce(
+    raw: bytes, decide: Decide | None, log: TextIO | None = None, taint: Taint | None = None
+) -> bytes | None:
     """Return a JSON-RPC error to send back when ``raw`` must not be forwarded, else None.
 
     ``b""`` means drop without a reply (a denied notification).
 
     Fails closed: a ``tools/call`` that is malformed, batched or has no id is blocked.
+    A forwarded message can set ``taint``, which later decisions see.
     """
+    tainted = taint is not None and taint.seen
+    denied = _verdict(raw, decide, log, tainted)
+    if denied is None and taint is not None:
+        taint.observe(raw)
+        if taint.seen and not tainted:
+            print("toolmarshal session tainted", file=log or sys.stderr, flush=True)
+    return denied
+
+
+def _verdict(raw: bytes, decide: Decide | None, log: TextIO | None, tainted: bool) -> bytes | None:
     if decide is None:
         return None
     try:
@@ -58,7 +84,7 @@ def enforce(raw: bytes, decide: Decide | None, log: TextIO | None = None) -> byt
     args = params.get("arguments", {}) if isinstance(params, dict) else None
     if not isinstance(name, str) or not isinstance(args, dict):
         return _error(msg.get("id"), "malformed tools/call")
-    decision = decide(Request(tool=name, arguments=args))
+    decision = decide(Request(tool=name, arguments=args, tainted=tainted))
     print(
         f"toolmarshal decision allow={decision.allow} reason={decision.reason!r}",
         file=log or sys.stderr,
@@ -148,15 +174,24 @@ def main(argv: list[str] | None = None) -> int:
     if not cmd:
         print("usage: toolmarshal <mcp server command> [args...]", file=sys.stderr)
         return 2
+    try:
+        taint = taint_from_env()
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     # Command comes from the operator, never from the agent.
     child = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # noqa: S603
     assert child.stdin is not None  # noqa: S101 - guaranteed by PIPE
     assert child.stdout is not None  # noqa: S101
     out = LockedWriter(sys.stdout.buffer)
     decide = decider_from_env()
+
+    def guard(line: bytes) -> bytes | None:
+        return enforce(line, decide, taint=taint)
+
     threading.Thread(
         target=pump,
-        args=(sys.stdin.buffer, child.stdin, log_if_tool_call, lambda b: enforce(b, decide), out),
+        args=(sys.stdin.buffer, child.stdin, log_if_tool_call, guard, out),
         daemon=True,
     ).start()
     pump(child.stdout, out)

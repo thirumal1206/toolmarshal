@@ -46,6 +46,13 @@ violations contains msg if {
 	msg := sprintf("%s host not allowed", [arg])
 }
 
+# After untrusted content, only the tools listed in tainted_allowed stay usable.
+violations contains msg if {
+	object.get(input, "tainted", false) != false
+	not input.tool in data.tainted_allowed
+	msg := sprintf("%s not allowed after untrusted content", [input.tool])
+}
+
 number_arg(arg) if is_number(input.arguments[arg])
 
 path_ok(arg, globs) if {

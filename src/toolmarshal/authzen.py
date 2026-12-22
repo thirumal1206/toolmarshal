@@ -44,7 +44,8 @@ def _text(obj: object, key: str) -> str | None:
 def parse(body: bytes) -> Request | None:
     """Map an AuthZEN evaluation request to a ``Request``, or None when it is malformed.
 
-    subject.id is the agent, action.name the tool, context.arguments the tool arguments.
+    subject.id is the agent, action.name the tool, context.arguments the tool arguments and
+    context.tainted whether untrusted content shaped the call.
     """
     try:
         doc: Any = json.loads(body)
@@ -55,14 +56,16 @@ def parse(body: bytes) -> Request | None:
     subject, resource, action = doc.get("subject"), doc.get("resource"), doc.get("action")
     context = doc.get("context", {})
     arguments = context.get("arguments", {}) if isinstance(context, dict) else None
+    tainted = context.get("tainted", False) if isinstance(context, dict) else False
     if (
-        not all(_text(o, k) for o, k in ((subject, "type"), (subject, "id"), (resource, "type")))
+        not isinstance(tainted, bool)
+        or not all(_text(o, k) for o, k in ((subject, "type"), (subject, "id"), (resource, "type")))
         or not _text(resource, "id")
         or not (tool := _text(action, "name"))
         or not isinstance(arguments, dict)
     ):
         return None
-    return Request(tool, arguments, agent=str(_text(subject, "id")))
+    return Request(tool, arguments, agent=str(_text(subject, "id")), tainted=tainted)
 
 
 def make_handler(
